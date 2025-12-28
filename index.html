@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sanctuary Striker - 弾幕の聖域</title>
+    <style>
+        :root {
+            --bg-color: #050510;
+            --text-color: #c0caf5;
+            --accent-color: #ff007c; 
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            font-family: 'Courier New', Courier, monospace;
+            overflow: hidden;
+        }
+
+        #game-container {
+            position: relative;
+            box-shadow: 0 0 50px rgba(255, 0, 124, 0.2);
+            border: 2px solid #333;
+            background: #000;
+        }
+
+        canvas {
+            display: block;
+            cursor: none;
+        }
+
+        .ui-overlay {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            pointer-events: none;
+            font-family: 'Share Tech Mono', monospace;
+            width: 100%;
+        }
+
+        .status-item {
+            margin-bottom: 5px;
+            font-size: 18px;
+            color: #4fd6be;
+        }
+
+        #start-screen, #game-over {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: rgba(0, 0, 0, 0.85);
+            z-index: 10;
+        }
+
+        h1 {
+            font-size: 48px;
+            margin: 0;
+            text-align: center;
+            background: linear-gradient(to bottom, #fff, #ff007c);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            letter-spacing: 5px;
+        }
+
+        button {
+            margin-top: 20px;
+            padding: 10px 40px;
+            background: transparent;
+            color: #ff007c;
+            border: 2px solid #ff007c;
+            font-size: 20px;
+            cursor: pointer;
+            transition: 0.3s;
+        }
+
+        button:hover {
+            background: #ff007c;
+            color: white;
+            box-shadow: 0 0 20px #ff007c;
+        }
+
+        .hint {
+            color: #565f89;
+            margin-top: 15px;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+    
+    <div class="ui-overlay">
+        <div class="status-item">SCORE: <span id="scoreVal">0</span></div>
+        <div class="status-item">GRAZE: <span id="grazeVal">0</span></div>
+    </div>
+
+    <div id="start-screen">
+        <h1>SANCTUARY<br>STRIKER</h1>
+        <p style="color: #ff007c; font-weight: bold;">死ぬがよい</p>
+        <button onclick="startGame()">MISSION START</button>
+        <p class="hint">マウス・タッチで移動 & ショット自動連射</p>
+    </div>
+
+    <div id="game-over" style="display: none;">
+        <h1 style="background: linear-gradient(to bottom, #f00, #500); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">GAME OVER</h1>
+        <p id="finalScore" style="margin-top: 10px;"></p>
+        <button onclick="startGame()">RETRY</button>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreElement = document.getElementById('scoreVal');
+    const grazeElement = document.getElementById('grazeVal');
+    const startScreen = document.getElementById('start-screen');
+    const gameOverScreen = document.getElementById('game-over');
+
+    canvas.width = 480; 
+    canvas.height = 640;
+
+    let score = 0;
+    let graze = 0;
+    let gameActive = false;
+    let frame = 0;
+    let player = { x: canvas.width / 2, y: canvas.height * 0.8, r: 2 }; 
+    let enemies = [];
+    let enemyBullets = [];
+    let playerBullets = [];
+    let particles = [];
+
+    // 敵キャラクタクラス
+    class Enemy {
+        constructor(x, y, pattern) {
+            this.x = x;
+            this.y = y;
+            this.pattern = pattern;
+            this.timer = 0;
+            this.hp = 5; 
+            this.radius = 15;
+            
+            // 曲線軌道のためのパラメータ
+            this.vx = (x < canvas.width / 2 ? 1 : -1) * (0.5 + Math.random());
+            this.vy = 0.8 + Math.random() * 0.4;
+            this.ax = (Math.random() - 0.5) * 0.02;
+        }
+
+        update() {
+            this.timer++;
+            this.vx += this.ax;
+            this.x += this.vx;
+            this.y += this.vy;
+
+            const fireInterval = Math.max(15, 40 - Math.floor(frame / 500));
+            if (this.timer % fireInterval === 0) {
+                this.shoot();
+            }
+        }
+
+        shoot() {
+            const count = Math.min(20, 8 + Math.floor(score / 10000));
+            const speed = Math.min(6, 2.5 + (score / 20000));
+            const rotation = this.timer * 0.05;
+
+            if (this.pattern === 'radial') {
+                for (let i = 0; i < count; i++) {
+                    const angle = (i / count) * Math.PI * 2 + rotation;
+                    spawnEnemyBullet(this.x, this.y, angle, speed);
+                }
+            } else {
+                const angle = this.timer * 0.1;
+                spawnEnemyBullet(this.x, this.y, angle, speed + 1);
+                spawnEnemyBullet(this.x, this.y, angle + Math.PI, speed + 1);
+            }
+        }
+
+        draw() {
+            ctx.fillStyle = '#f7768e';
+            ctx.beginPath();
+            ctx.moveTo(this.x, this.y + 15);
+            ctx.lineTo(this.x - 15, this.y - 15);
+            ctx.lineTo(this.x + 15, this.y - 15);
+            ctx.fill();
+        }
+    }
+
+    function spawnEnemyBullet(x, y, angle, speed) {
+        enemyBullets.push({
+            x: x,
+            y: y,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            r: 3.5,
+            color: speed > 4.5 ? '#ff9e64' : '#ff007c'
+        });
+    }
+
+    function spawnPlayerBullet() {
+        const offset = 8;
+        playerBullets.push({ x: player.x - offset, y: player.y - 10, speed: 12 });
+        playerBullets.push({ x: player.x + offset, y: player.y - 10, speed: 12 });
+    }
+
+    function createExplosion(x, y, color) {
+        for (let i = 0; i < 8; i++) {
+            particles.push({
+                x: x,
+                y: y,
+                vx: (Math.random() - 0.5) * 6,
+                vy: (Math.random() - 0.5) * 6,
+                life: 20,
+                color: color
+            });
+        }
+    }
+
+    function update() {
+        if (!gameActive) return;
+        frame++;
+
+        ctx.fillStyle = '#050510';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        if (frame % 5 === 0) {
+            spawnPlayerBullet();
+        }
+
+        const spawnInterval = Math.max(30, 80 - Math.floor(score / 5000));
+        if (frame % spawnInterval === 0) {
+            const type = Math.random() > 0.4 ? 'radial' : 'spiral';
+            enemies.push(new Enemy(Math.random() * canvas.width, -30, type));
+        }
+
+        playerBullets = playerBullets.filter(pb => {
+            pb.y -= pb.speed;
+            ctx.fillStyle = '#4fd6be';
+            ctx.fillRect(pb.x - 2, pb.y - 10, 4, 15);
+
+            let hit = false;
+            enemies.forEach(e => {
+                const dx = pb.x - e.x;
+                const dy = pb.y - e.y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+                if (dist < e.radius + 5) {
+                    e.hp--;
+                    hit = true;
+                    score += 10;
+                }
+            });
+
+            return !hit && pb.y > -20;
+        });
+
+        enemies = enemies.filter(e => {
+            if (e.hp <= 0) {
+                createExplosion(e.x, e.y, '#f7768e');
+                score += 500;
+                return false;
+            }
+            e.update();
+            e.draw();
+            
+            return e.y < canvas.height + 50 && e.x > -50 && e.x < canvas.width + 50;
+        });
+
+        enemyBullets = enemyBullets.filter(b => {
+            b.x += b.vx;
+            b.y += b.vy;
+
+            ctx.shadowBlur = 4;
+            ctx.shadowColor = b.color;
+            ctx.fillStyle = b.color;
+            ctx.beginPath();
+            ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+
+            const dx = b.x - player.x;
+            const dy = b.y - player.y;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+
+            if (dist < player.r + b.r - 2) {
+                endGame();
+            } else if (dist < player.r + b.r + 12) {
+                graze++;
+                score += 2;
+                grazeElement.innerText = graze;
+            }
+
+            return b.x > -50 && b.x < canvas.width + 50 && b.y > -50 && b.y < canvas.height + 50;
+        });
+
+        particles = particles.filter(p => {
+            p.x += p.vx;
+            p.y += p.vy;
+            p.life--;
+            ctx.fillStyle = p.color;
+            ctx.globalAlpha = p.life / 20;
+            ctx.fillRect(p.x, p.y, 3, 3);
+            ctx.globalAlpha = 1.0;
+            return p.life > 0;
+        });
+
+        drawPlayer();
+        score += 1;
+        scoreElement.innerText = score;
+        requestAnimationFrame(update);
+    }
+
+    function drawPlayer() {
+        ctx.fillStyle = '#7aa2f7';
+        ctx.beginPath();
+        ctx.moveTo(player.x, player.y - 15);
+        ctx.lineTo(player.x - 12, player.y + 12);
+        ctx.lineTo(player.x + 12, player.y + 12);
+        ctx.fill();
+
+        ctx.fillStyle = '#fff';
+        ctx.beginPath();
+        ctx.arc(player.x, player.y, player.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#f00';
+        ctx.stroke();
+    }
+
+    function startGame() {
+        startScreen.style.display = 'none';
+        gameOverScreen.style.display = 'none';
+        gameActive = true;
+        score = 0;
+        graze = 0;
+        frame = 0;
+        enemies = [];
+        enemyBullets = [];
+        playerBullets = [];
+        particles = [];
+        player.x = canvas.width / 2;
+        player.y = canvas.height * 0.8;
+        update();
+    }
+
+    function endGame() {
+        gameActive = false;
+        gameOverScreen.style.display = 'flex';
+        document.getElementById('finalScore').innerText = `FINAL SCORE: ${score} (GRAZE: ${graze})`;
+    }
+
+    canvas.addEventListener('mousemove', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        player.x = e.clientX - rect.left;
+        player.y = e.clientY - rect.top;
+    });
+
+    canvas.addEventListener('touchmove', (e) => {
+        e.preventDefault();
+        const rect = canvas.getBoundingClientRect();
+        player.x = e.touches[0].clientX - rect.left;
+        player.y = e.touches[0].clientY - rect.top;
+    }, { passive: false });
+
+</script>
+
+</body>
+</html>
+
